@@ -136,6 +136,40 @@ textarea{resize:vertical;min-height:74px}
 .empty .ico{font-size:38px;margin-bottom:12px;opacity:.5}
 .empty .msg{font-size:14px}
 
+/* ---------- Calendar ---------- */
+.cal-card{padding:16px}
+.cal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+.cal-title{font-family:'Syne';font-weight:800;font-size:17px}
+.cal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;grid-auto-rows:44px}
+.cal-dow{margin-bottom:6px;grid-auto-rows:auto}
+.cal-dowi{text-align:center;font-size:10px;font-weight:700;color:var(--muted2);text-transform:uppercase;letter-spacing:.04em}
+.cal-cell{position:relative;height:44px;border:none;background:transparent;border-radius:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;color:var(--text);font-size:13px;font-weight:600;transition:var(--t)}
+.cal-cell.empty{visibility:hidden}
+.cal-cell:not(.future):not(.sel):hover{background:rgba(24,36,47,.06);transform:translateY(-1px)}
+.cal-cell.future{color:var(--muted2);opacity:.4;cursor:default}
+.cal-cell.today{box-shadow:inset 0 0 0 1.5px var(--border2)}
+.cal-cell.sel{background:var(--green);color:#fff;box-shadow:0 8px 18px -8px rgba(24,36,47,.5)}
+.cal-cell .dot{width:5px;height:5px;border-radius:50%;background:var(--green)}
+.cal-cell .dot.over{background:var(--red)}
+.cal-cell.sel .dot,.cal-cell.sel .dot.over{background:#fff}
+
+/* ---------- Meal items ---------- */
+.chev{display:inline-block;font-size:11px;color:var(--muted2);transition:var(--t)}
+.chev.open{transform:rotate(180deg)}
+.meal-card{margin-bottom:10px}
+.meal-card .row-item{margin-bottom:0}
+.item-list{background:rgba(255,255,255,.45);border:1px solid var(--border);border-top:none;border-radius:0 0 16px 16px;margin:-7px 8px 0;padding:9px 15px 12px;animation:fade .25s}
+.item-line{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--muted);padding:4px 0}
+.item-line span:first-child{color:var(--text);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.item-line span:last-child{flex-shrink:0}
+.item-edit{background:var(--bg2);border:1px solid var(--border2);border-radius:13px;padding:11px;margin-bottom:8px}
+.item-edit .i-name{margin-bottom:8px;padding:10px 12px;border-radius:10px}
+.item-macros{display:grid;grid-template-columns:1fr 1fr 1fr 1fr 36px;gap:6px;align-items:end}
+.item-macros>div label{display:block;font-size:9px;text-transform:uppercase;letter-spacing:.03em;color:var(--muted2);margin-bottom:3px;text-align:center;font-weight:700}
+.item-macros input{padding:8px 2px;text-align:center;border-radius:9px}
+.item-macros .i-del{width:36px;height:36px;border-radius:10px;background:rgba(24,36,47,.05);color:var(--muted2);display:flex;align-items:center;justify-content:center;font-size:12px;transition:var(--t)}
+.item-macros .i-del:hover{background:var(--red);color:#fff}
+
 /* ---------- Bottom nav ---------- */
 .nav{position:fixed;bottom:0;left:0;right:0;background:rgba(255,255,255,.62);-webkit-backdrop-filter:blur(24px) saturate(180%);backdrop-filter:blur(24px) saturate(180%);border-top:1px solid var(--border);display:flex;justify-content:space-around;padding:10px 8px calc(10px + env(safe-area-inset-bottom));z-index:50}
 .nav .item{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--muted2);font-size:10px;text-transform:uppercase;letter-spacing:.05em;font-weight:600;transition:var(--t);background:none;padding:6px 4px;border-radius:14px}
@@ -266,7 +300,7 @@ textarea{resize:vertical;min-height:74px}
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 const KEY = 'forge.v1';
-const todayKey = (d=new Date()) => d.toISOString().slice(0,10);
+const todayKey = (d=new Date()) => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 const fmtDate = k => new Date(k+'T00:00').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'});
 
 /* ---------- State ---------- */
@@ -278,6 +312,7 @@ let S = {
   history:[],                   // [{date,name,exercises:[{name,sets:[{reps,weight}]}],volume}]
   pbs:{},                       // {exercise:weight}
   customWorkouts:[],            // [{name,exercises:[name]}]
+  savedMeals:[],                // [{id,name,items:[...],calories,protein,carbs,fat}]
   settings:{apiKey:'',model:'gpt-4o-mini'}
 };
 function load(){ try{const r=localStorage.getItem(KEY); if(r) S=Object.assign(S,JSON.parse(r));}catch(e){} }
@@ -499,62 +534,132 @@ function addWater(ml){ const k=todayKey(); S.water[k]=Math.max((S.water[k]||0)+m
 
 /* ===================== FOOD LOG ===================== */
 let logDate=todayKey();
+let calMonth=(()=>{ const d=new Date(); d.setDate(1); return d; })();
+const expandedMeals=new Set();
+const esc=s=>String(s==null?'':s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
 function renderLog(){
   const t=S.profile.targets, tot=dayTotals(logDate);
   const meals=dayMeals(logDate);
   const groups=['Breakfast','Lunch','Dinner','Snacks'];
+  const pct=clamp(tot.cal/t.calories*100,0,100), over=tot.cal>t.calories;
   $('#log').innerHTML=`
   <div class="topbar"><div><div class="hello">Food log</div><h1>${logDate===todayKey()?'Today':fmtDate(logDate)}</h1></div>
-    <div style="display:flex;gap:8px">
-      <button class="iconbtn" onclick="shiftLog(-1)">‹</button>
-      <button class="iconbtn" onclick="shiftLog(1)" ${logDate===todayKey()?'disabled style=opacity:.3':''}>›</button>
+    ${logDate!==todayKey()?`<button class="btn ghost sm" onclick="selectDay('${todayKey()}')">Today</button>`:''}
+  </div>
+
+  ${renderCalendar()}
+
+  <div class="card" style="margin-bottom:14px">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px">
+      <div style="font-family:'Syne';font-weight:800;font-size:28px;color:${over?'var(--red)':'var(--text)'}"><span class="cu" data-val="${tot.cal}">${tot.cal}</span><span style="font-size:13px;color:var(--muted);font-weight:600;font-family:'Space Grotesk'"> / ${t.calories} kcal</span></div>
+      <div style="font-size:12px;color:var(--muted);font-weight:600">${over?'over':Math.max(t.calories-tot.cal,0)+' left'}</div>
+    </div>
+    <div class="bar" style="height:9px;margin-bottom:14px"><i style="width:${pct}%;background:${over?'var(--red)':'var(--green)'}"></i></div>
+    <div style="display:flex;justify-content:space-between;text-align:center">
+      <div class="stat"><div class="n mono" style="font-size:20px;color:var(--pro)">${Math.round(tot.p)}</div><div class="l">Protein</div></div>
+      <div class="stat"><div class="n mono" style="font-size:20px;color:var(--carb)">${Math.round(tot.c)}</div><div class="l">Carbs</div></div>
+      <div class="stat"><div class="n mono" style="font-size:20px;color:var(--fat)">${Math.round(tot.f)}</div><div class="l">Fat</div></div>
     </div>
   </div>
 
-  <div class="card" style="display:flex;justify-content:space-between;text-align:center;margin-bottom:14px">
-    <div class="stat"><div class="n mono" style="color:${tot.cal>t.calories?'var(--red)':'var(--green)'}">${tot.cal}</div><div class="l">/ ${t.calories} kcal</div></div>
-    <div class="stat"><div class="n mono" style="color:var(--pro)">${Math.round(tot.p)}</div><div class="l">Protein</div></div>
-    <div class="stat"><div class="n mono" style="color:var(--carb)">${Math.round(tot.c)}</div><div class="l">Carbs</div></div>
-    <div class="stat"><div class="n mono" style="color:var(--fat)">${Math.round(tot.f)}</div><div class="l">Fat</div></div>
+  <button class="btn" onclick="openAddMeal()" style="margin-bottom:8px">✨ Scan / log a meal with AI</button>
+  <div style="display:flex;gap:8px;margin-bottom:20px">
+    <button class="btn ghost sm" style="flex:1" onclick="openManualMeal()">+ Manual</button>
+    <button class="btn ghost sm" style="flex:1" onclick="openSavedMeals()">🔖 Saved${S.savedMeals.length?` · ${S.savedMeals.length}`:''}</button>
   </div>
-
-  <button class="btn" onclick="openAddMeal()" style="margin-bottom:8px">✨ Log a meal with AI</button>
-  <button class="btn ghost sm" style="width:100%;margin-bottom:18px" onclick="openManualMeal()">+ Add manually</button>
 
   ${groups.map(g=>{
     const items=meals.filter(m=>m.type===g);
     if(!items.length) return '';
     return `<div class="meal-group"><h4>${g}<span class="mono">${sum(items,x=>x.calories)} kcal</span></h4>
-      ${items.map(m=>`<div class="row-item">
-        <div class="main"><div class="t">${m.name}</div><div class="s mono">P ${Math.round(m.protein)} · C ${Math.round(m.carbs)} · F ${Math.round(m.fat)}</div></div>
-        <div class="cal mono">${m.calories}</div>
-        <button class="x" onclick="delMeal('${m.id}')">✕</button>
-      </div>`).join('')}
+      ${items.map(m=>mealCard(m)).join('')}
     </div>`;
   }).join('')}
-  ${meals.length===0?`<div class="empty"><div class="ico">🍽️</div><div class="msg">No meals logged yet.<br>Describe what you ate and let AI do the maths.</div></div>`:''}
+  ${meals.length===0?`<div class="empty"><div class="ico">🍽️</div><div class="msg">Nothing logged ${logDate===todayKey()?'today':'this day'}.<br>Scan a meal and let AI break down the macros.</div></div>`:''}
   `;
 }
+function mealCard(m){
+  const its=m.items&&m.items.length>1?m.items:null;
+  const ex=expandedMeals.has(m.id);
+  return `<div class="meal-card">
+    <div class="row-item" ${its?`onclick="toggleMealItems('${m.id}')" style="cursor:pointer"`:''}>
+      <div class="main"><div class="t">${esc(m.name)} ${its?`<span class="chev ${ex?'open':''}">▾</span>`:''}</div>
+        <div class="s mono">P ${Math.round(m.protein)} · C ${Math.round(m.carbs)} · F ${Math.round(m.fat)}${its?` · ${m.items.length} items`:''}</div></div>
+      <div class="cal mono">${m.calories}</div>
+      <button class="x" title="Save meal" onclick="event.stopPropagation();saveMealFromLog('${m.id}')">🔖</button>
+      <button class="x" onclick="event.stopPropagation();delMeal('${m.id}')">✕</button>
+    </div>
+    ${its&&ex?`<div class="item-list">${m.items.map(it=>`<div class="item-line"><span>${esc(it.name)}</span><span class="mono">${it.calories} kcal · P${it.protein} C${it.carbs} F${it.fat}</span></div>`).join('')}</div>`:''}
+  </div>`;
+}
+function toggleMealItems(id){ expandedMeals.has(id)?expandedMeals.delete(id):expandedMeals.add(id); renderLog(); }
 function shiftLog(dir){
   const d=new Date(logDate+'T00:00'); d.setDate(d.getDate()+dir);
   if(d>new Date()) return;
   logDate=todayKey(d); renderLog();
 }
+function selectDay(k){ if(k>todayKey()) return; logDate=k; renderLog(); }
+function calNav(dir){ calMonth.setMonth(calMonth.getMonth()+dir); renderLog(); }
+function renderCalendar(){
+  const y=calMonth.getFullYear(), m=calMonth.getMonth(), t=S.profile.targets.calories;
+  const startDow=new Date(y,m,1).getDay(), days=new Date(y,m+1,0).getDate(), tk=todayKey();
+  let cells='';
+  for(let i=0;i<startDow;i++) cells+='<div class="cal-cell empty"></div>';
+  for(let d=1;d<=days;d++){
+    const k=todayKey(new Date(y,m,d)), ms=S.meals[k]||[], cal=sum(ms,x=>x.calories);
+    const future=k>tk, sel=k===logDate, isToday=k===tk;
+    cells+=`<button class="cal-cell${sel?' sel':''}${isToday?' today':''}${future?' future':''}" ${future?'disabled':''} onclick="selectDay('${k}')">
+      <span class="cd">${d}</span>${ms.length?`<span class="dot${cal>t?' over':''}"></span>`:''}</button>`;
+  }
+  return `<div class="card cal-card" style="margin-bottom:14px">
+    <div class="cal-head">
+      <button class="iconbtn" onclick="calNav(-1)">‹</button>
+      <div class="cal-title">${calMonth.toLocaleDateString('en-GB',{month:'long',year:'numeric'})}</div>
+      <button class="iconbtn" onclick="calNav(1)">›</button>
+    </div>
+    <div class="cal-grid cal-dow">${['S','M','T','W','T','F','S'].map(d=>`<div class="cal-dowi">${d}</div>`).join('')}</div>
+    <div class="cal-grid">${cells}</div>
+  </div>`;
+}
 function delMeal(id){ S.meals[logDate]=dayMeals(logDate).filter(m=>m.id!==id); save(); renderLog(); }
 
+/* ---------- Saved meals ---------- */
+function saveMealToLibrary(meal){
+  const clean={id:uid(),name:meal.name||'Meal',items:(meal.items||[]).map(i=>({...i})),calories:meal.calories,protein:meal.protein,carbs:meal.carbs,fat:meal.fat};
+  const i=S.savedMeals.findIndex(s=>s.name.toLowerCase()===clean.name.toLowerCase());
+  if(i>=0) S.savedMeals[i]=clean; else S.savedMeals.push(clean);
+  save(); toast('Saved to your meals 🔖');
+}
+function saveMealFromLog(id){ const m=dayMeals(logDate).find(x=>x.id===id); if(m) saveMealToLibrary(m); }
+function openSavedMeals(){
+  _mealType=['Breakfast','Lunch','Dinner','Snacks'][mealTypeGuess()];
+  if(!S.savedMeals.length){ modal(`<h3>Saved meals <span class="close" onclick="closeModal()">×</span></h3><div class="empty"><div class="ico">🔖</div><div class="msg">No saved meals yet.<br>Tap 🔖 on any meal — or save one after an AI scan — to re-use it in one tap.</div></div>`); return; }
+  modal(`<h3>Saved meals <span class="close" onclick="closeModal()">×</span></h3>
+    <div class="field"><label>Add to</label><div class="segmented" id="mealType">${['Breakfast','Lunch','Dinner','Snacks'].map((g,i)=>`<div class="opt ${i==mealTypeGuess()?'active':''}" onclick="pickType(this)">${g}</div>`).join('')}</div></div>
+    ${S.savedMeals.map(s=>`<div class="row-item">
+      <div class="main"><div class="t">${esc(s.name)}</div><div class="s mono">${s.calories} kcal · P${Math.round(s.protein)} C${Math.round(s.carbs)} F${Math.round(s.fat)}${s.items&&s.items.length>1?` · ${s.items.length} items`:''}</div></div>
+      <button class="btn sm" onclick="logSavedMeal('${s.id}')">Add</button>
+      <button class="x" onclick="delSaved('${s.id}')">✕</button>
+    </div>`).join('')}`);
+}
+function logSavedMeal(id){ const s=S.savedMeals.find(x=>x.id===id); if(!s) return;
+  addMeal({name:s.name,type:_mealType,items:(s.items||[]).map(i=>({...i})),calories:s.calories,protein:s.protein,carbs:s.carbs,fat:s.fat}); }
+function delSaved(id){ S.savedMeals=S.savedMeals.filter(x=>x.id!==id); save(); openSavedMeals(); }
+
 function openAddMeal(){
-  modal(`<h3>Log a meal <span class="close" onclick="closeModal()">×</span></h3>
+  _mealType=['Breakfast','Lunch','Dinner','Snacks'][mealTypeGuess()]; _photoData=null;
+  modal(`<h3>Scan a meal <span class="close" onclick="closeModal()">×</span></h3>
     <div class="field"><label>Meal type</label><div class="segmented" id="mealType">
       ${['Breakfast','Lunch','Dinner','Snacks'].map((g,i)=>`<div class="opt ${i==mealTypeGuess()?'active':''}" onclick="pickType(this)">${g}</div>`).join('')}
     </div></div>
     <div class="field"><label>Describe your food</label>
       <textarea id="mealText" placeholder="e.g. grilled chicken breast, 150g rice and broccoli"></textarea></div>
-    <div class="field"><label>…or add a photo</label>
+    <div class="field"><label>…or snap a photo to scan</label>
       <input type="file" accept="image/*" id="mealPhoto" style="display:none" onchange="photoPicked(this)">
       <button class="btn ghost" onclick="$('#mealPhoto').click()">📷 Choose / take photo</button>
       <div id="photoPrev"></div>
     </div>
-    <button class="btn" id="aiBtn" onclick="runAI()">✨ Estimate calories</button>
+    <button class="btn" id="aiBtn" onclick="runAI()">✨ Scan / log a meal with AI</button>
     <div id="aiResult" style="margin-top:14px"></div>
   `);
 }
@@ -570,31 +675,65 @@ async function runAI(){
   const text=$('#mealText').value.trim();
   if(!text && !_photoData){ toast('Describe the food or add a photo'); return; }
   if(!S.settings.apiKey){ toast('Add your OpenAI key in Settings first'); closeModal(); showView('profile'); return; }
-  const btn=$('#aiBtn'); btn.innerHTML='<span class="loading"></span> Analysing…'; btn.disabled=true;
+  const btn=$('#aiBtn'); btn.innerHTML='<span class="loading"></span> Scanning…'; btn.disabled=true;
   try{
     const r=await aiEstimate(text,_photoData);
     $('#aiResult').innerHTML=`
-      <div class="card" style="border-color:var(--green)">
-        <div style="font-weight:700;margin-bottom:10px">${r.name}</div>
-        <div class="field"><label>Calories</label><input type="number" id="r-cal" value="${r.calories}"></div>
-        <div class="grid" style="grid-template-columns:1fr 1fr 1fr">
-          <div class="field"><label>Protein</label><input type="number" id="r-p" value="${r.protein}"></div>
-          <div class="field"><label>Carbs</label><input type="number" id="r-c" value="${r.carbs}"></div>
-          <div class="field"><label>Fat</label><input type="number" id="r-f" value="${r.fat}"></div>
-        </div>
-        <button class="btn" onclick="saveAIMeal('${(r.name||'Meal').replace(/'/g,'')}')">Add to ${_mealType}</button>
+      <div class="card" style="border:1px solid var(--green)">
+        <div class="field"><label>Meal name</label><input type="text" id="r-name" value="${esc(r.name)}"></div>
+        <label style="display:block;font-size:11px;text-transform:uppercase;letter-spacing:.1em;color:var(--muted);margin-bottom:8px;font-weight:700">Items detected · tap to edit</label>
+        <div id="r-items">${r.items.map(itemEditRow).join('')}</div>
+        <button class="btn ghost sm" style="width:100%;margin:2px 0 12px" onclick="addItemRow()">+ Add item</button>
+        <div style="display:flex;justify-content:space-between;font-family:'Syne';font-weight:800;font-size:15px;padding:12px 2px;border-top:1px solid var(--border)"><span>Total</span><span id="r-total" class="mono"></span></div>
+        <button class="btn" onclick="saveAIMeal(false)">Add to ${_mealType}</button>
+        <button class="btn ghost sm" style="width:100%;margin-top:8px" onclick="saveAIMeal(true)">🔖 Save to my meals & add</button>
       </div>`;
-  }catch(e){ $('#aiResult').innerHTML=`<div class="card" style="border-color:var(--red);color:var(--red)">${e.message}</div>`; }
-  btn.innerHTML='✨ Estimate calories'; btn.disabled=false;
+    updateAItotal();
+  }catch(e){ $('#aiResult').innerHTML=`<div class="card" style="border:1px solid var(--red);color:var(--red)">${e.message}</div>`; }
+  btn.innerHTML='✨ Scan / log a meal with AI'; btn.disabled=false;
 }
-function saveAIMeal(name){
-  addMeal({name,type:_mealType,calories:+$('#r-cal').value||0,protein:+$('#r-p').value||0,carbs:+$('#r-c').value||0,fat:+$('#r-f').value||0});
+function itemEditRow(it){
+  return `<div class="item-edit">
+    <input type="text" class="i-name" value="${esc(it.name)}" placeholder="Item">
+    <div class="item-macros">
+      <div><label>kcal</label><input type="number" class="i-cal" value="${it.calories}" oninput="updateAItotal()"></div>
+      <div><label>P</label><input type="number" class="i-p" value="${it.protein}" oninput="updateAItotal()"></div>
+      <div><label>C</label><input type="number" class="i-c" value="${it.carbs}" oninput="updateAItotal()"></div>
+      <div><label>F</label><input type="number" class="i-f" value="${it.fat}" oninput="updateAItotal()"></div>
+      <button class="i-del" onclick="this.closest('.item-edit').remove();updateAItotal()">✕</button>
+    </div>
+  </div>`;
+}
+function addItemRow(){
+  const wrap=$('#r-items'); const tmp=document.createElement('div');
+  tmp.innerHTML=itemEditRow({name:'',calories:0,protein:0,carbs:0,fat:0});
+  wrap.appendChild(tmp.firstElementChild); updateAItotal();
+}
+function readItems(){
+  return $$('#r-items .item-edit').map(r=>({
+    name:r.querySelector('.i-name').value||'Item',
+    calories:+r.querySelector('.i-cal').value||0, protein:+r.querySelector('.i-p').value||0,
+    carbs:+r.querySelector('.i-c').value||0, fat:+r.querySelector('.i-f').value||0
+  }));
+}
+function updateAItotal(){
+  const t=readItems().reduce((a,b)=>({c:a.c+b.calories,p:a.p+b.protein,cb:a.cb+b.carbs,f:a.f+b.fat}),{c:0,p:0,cb:0,f:0});
+  const el=$('#r-total'); if(el) el.textContent=`${t.c} kcal · P${t.p} C${t.cb} F${t.f}`;
+}
+function saveAIMeal(alsoSave){
+  const items=readItems(); if(!items.length){ toast('Add at least one item'); return; }
+  const name=($('#r-name')&&$('#r-name').value)||'Meal';
+  const tot=items.reduce((a,b)=>({calories:a.calories+b.calories,protein:a.protein+b.protein,carbs:a.carbs+b.carbs,fat:a.fat+b.fat}),{calories:0,protein:0,carbs:0,fat:0});
+  const meal={name,type:_mealType,items,...tot};
+  if(alsoSave) saveMealToLibrary(meal);
+  addMeal(meal);
 }
 function addMeal(m){
   m.id=uid(); (S.meals[logDate]=S.meals[logDate]||[]).push(m); save();
   _photoData=null; closeModal(); renderLog(); toast('Meal added ✓');
 }
 function openManualMeal(){
+  _mealType=['Breakfast','Lunch','Dinner','Snacks'][mealTypeGuess()];
   modal(`<h3>Add manually <span class="close" onclick="closeModal()">×</span></h3>
     <div class="field"><label>Meal type</label><div class="segmented" id="mealType">
       ${['Breakfast','Lunch','Dinner','Snacks'].map((g,i)=>`<div class="opt ${i==mealTypeGuess()?'active':''}" onclick="pickType(this)">${g}</div>`).join('')}
@@ -606,13 +745,18 @@ function openManualMeal(){
       <div class="field"><label>Carbs</label><input type="number" id="m-c" placeholder="0"></div>
       <div class="field"><label>Fat</label><input type="number" id="m-f" placeholder="0"></div>
     </div>
-    <button class="btn" onclick="addMeal({name:$('#m-name').value||'Meal',type:_mealType,calories:+$('#m-cal').value||0,protein:+$('#m-p').value||0,carbs:+$('#m-c').value||0,fat:+$('#m-f').value||0})">Add meal</button>
+    <button class="btn" onclick="addManualMeal()">Add meal</button>
   `);
+}
+function addManualMeal(){
+  const name=$('#m-name').value||'Meal';
+  const it={name,calories:+$('#m-cal').value||0,protein:+$('#m-p').value||0,carbs:+$('#m-c').value||0,fat:+$('#m-f').value||0};
+  addMeal({name,type:_mealType,items:[it],calories:it.calories,protein:it.protein,carbs:it.carbs,fat:it.fat});
 }
 
 /* ---------- AI calls (OpenAI) ---------- */
 async function aiEstimate(text,photo){
-  const sys="You are a nutrition estimator. Given a meal description or photo, estimate total calories and macros. Respond ONLY with JSON: {\"name\":string,\"calories\":number,\"protein\":number,\"carbs\":number,\"fat\":number}. name = short meal label. Numbers are grams except calories (kcal). Be realistic for the portion described.";
+  const sys="You are a nutrition scanner. Identify every distinct food item in the meal (from the description or photo) and estimate each item's calories and macros separately. Respond ONLY with JSON: {\"name\":string,\"items\":[{\"name\":string,\"calories\":number,\"protein\":number,\"carbs\":number,\"fat\":number}]}. name = short overall meal label. One entry per food item you can identify. protein/carbs/fat in grams, calories in kcal. Be realistic for the portions shown or described.";
   const content=[]; if(text) content.push({type:'text',text:'Meal: '+text});
   if(photo) content.push({type:'image_url',image_url:{url:photo}});
   if(!photo && !text) throw new Error('Nothing to analyse');
@@ -628,7 +772,11 @@ async function aiEstimate(text,photo){
   if(!res.ok){ const e=await res.text(); throw new Error(res.status===401?'Invalid API key — check Settings':'AI error: '+res.status); }
   const data=await res.json();
   let j; try{ j=JSON.parse(data.choices[0].message.content); }catch(e){ throw new Error('Could not read AI response'); }
-  return {name:j.name||'Meal',calories:Math.round(j.calories||0),protein:Math.round(j.protein||0),carbs:Math.round(j.carbs||0),fat:Math.round(j.fat||0)};
+  const n=v=>Math.round(+v||0);
+  let items=(Array.isArray(j.items)&&j.items.length)?j.items:[{name:j.name,calories:j.calories,protein:j.protein,carbs:j.carbs,fat:j.fat}];
+  items=items.map(it=>({name:it.name||'Item',calories:n(it.calories),protein:n(it.protein),carbs:n(it.carbs),fat:n(it.fat)}));
+  const tot=items.reduce((a,b)=>({calories:a.calories+b.calories,protein:a.protein+b.protein,carbs:a.carbs+b.carbs,fat:a.fat+b.fat}),{calories:0,protein:0,carbs:0,fat:0});
+  return {name:j.name||'Meal',items,...tot};
 }
 async function aiWorkout(prompt){
   const sys="You are a strength coach. Create a single workout. Respond ONLY with JSON: {\"name\":string,\"exercises\":[{\"name\":string,\"sets\":number,\"reps\":string}]}. 4-7 exercises. reps like '8-12' or '5'.";
